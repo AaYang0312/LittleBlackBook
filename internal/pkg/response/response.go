@@ -2,6 +2,7 @@ package response
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"xbs/internal/pkg/errs"
 
@@ -20,6 +21,7 @@ func OK(c *gin.Context, data any) {
 
 func Fail(c *gin.Context, err error) {
 	if e, ok := errors.AsType[*errs.Error](err); !ok {
+		slog.Error("internal error", "path", c.FullPath(), "err", err)
 		c.JSON(http.StatusInternalServerError, body{Code: errs.ErrInternal.Code, Message: errs.ErrInternal.Message})
 	} else {
 		status := http.StatusOK
@@ -43,3 +45,4 @@ func Fail(c *gin.Context, err error) {
 	}
 	//c.JSON(http.StatusInternalServerError, body{Code: errs.ErrInternal.Code, Message: errs.ErrInternal.Message})
 }
+

@@ -49,7 +49,6 @@ func (s *service) HandleFanout(ctx context.Context, ev mq.FanoutEvent) error {
 	if err != nil {
 		return err
 	}
-	metrics.FanoutWrites.Add(float64(len(fans)))
 	for _, fanID := range fans {
 		key := InboxKey(fanID)
 		if err := s.rdb.ZAdd(ctx, key, redis.Z{
@@ -58,6 +57,7 @@ func (s *service) HandleFanout(ctx context.Context, ev mq.FanoutEvent) error {
 		}).Err(); err != nil {
 			return err
 		}
+		metrics.FanoutWrites.Inc() // 每个粉丝 inbox 成功写入一次
 		if err := s.rdb.ZRemRangeByRank(ctx, key, 0, -(s.inboxMax + 1)).Err(); err != nil {
 			return err
 		}
@@ -98,3 +98,4 @@ func (s *service) Inbox(ctx context.Context, userID int64, offset, size int) ([]
 	}
 	return out, nil
 }
+

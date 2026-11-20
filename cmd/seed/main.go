@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"flag"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"xbs/internal/pkg/snowflake"
 
 	_ "github.com/go-sql-driver/mysql"
+	"github.com/redis/go-redis/v9"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -30,8 +32,13 @@ func main() {
 	bigvNoteRatio := flag.Float64("bigv-note-ratio", 0.05, "大 V 笔记占比")
 	cfgPath := flag.String("config", "configs/config.yaml", "配置文件")
 	seed := flag.Int64("seed", 42, "随机种子，保证数据可复现")
+	warmInbox := flag.Int("warm-inbox", 0, ">0 时只做预热：给 bigv+1.. 起的前 N 个用户的 Redis inbox 各填 500 条随机笔记（合成数据，用于测翻页深度）")
 	flag.Parse()
 
+	if *warmInbox > 0 {
+		warm(*cfgPath, *warmInbox, *bigv, *seed)
+		return
+	}
 	if *bigvFans > *users-*bigv {
 		*bigvFans = *users - *bigv
 	}
@@ -121,3 +128,54 @@ func bulk(db *sql.DB, prefix, ph string, n, cols int, row func(i int) []any) {
 		}
 	}
 }
+
+// warm 直接往 Redis 写 inbox：每个用户 500 条随机笔记，score=笔记创建毫秒时间戳。
+func warm(cfgPath string, n, bigv int, seed int64) {
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	db, err := sql.Open("mysql", cfg.MySQL.DSN)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.Query("SELECT id, UNIX_TIMESTAMP(created_at)*1000 FROM notes WHERE status=0")
+	if err != nil {
+		log.Fatal(err)
+	}
+	type nt struct{ id, ts int64 }
+	var all []nt
+	for rows.Next() {
+		var x nt
+		_ = rows.Scan(&x.id, &x.ts)
+		all = append(all, x)
+	}
+	rows.Close()
+	if len(all) < 500 {
+		log.Fatalf("notes too few: %d", len(all))
+	}
+	rdb := redis.NewClient(&redis.Options{Addr: cfg.Redis.Addr, Password: cfg.Redis.Password, DB: cfg.Redis.DB})
+	rng := rand.New(rand.NewSource(seed))
+	ctx := context.Background()
+	pipe := rdb.Pipeline()
+	for u := 0; u < n; u++ {
+		key := fmt.Sprintf("feed:inbox:%d", int64(bigv+1+u))
+		zs := make([]redis.Z, 0, 500)
+		for _, i := range rng.Perm(len(all))[:500] {
+			zs = append(zs, redis.Z{Score: float64(all[i].ts), Member: all[i].id})
+		}
+		pipe.Del(ctx, key)
+		pipe.ZAdd(ctx, key, zs...)
+		if (u+1)%200 == 0 {
+			if _, err := pipe.Exec(ctx); err != nil {
+				log.Fatal(err)
+			}
+		}
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("warmed %d inboxes", n)
+}
+

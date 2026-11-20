@@ -1,0 +1,7 @@
+# 本机覆盖：使用本地已有镜像（无法拉取 mysql:8.0 / redis:7 时）
+# 用法：docker compose -f deployments/docker-compose.yml -f deployments/docker-compose.local.yml up -d mysql redis rabbitmq
+services:
+  mysql:
+    image: mysql:8.4
+  redis:
+    image: redis:7-alpine

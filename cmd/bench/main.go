@@ -121,6 +121,7 @@ type stat struct {
 	mu   sync.Mutex
 	lat  []time.Duration
 	errs atomic.Int64
+	kinds sync.Map // 错误类型 -> *atomic.Int64
 }
 
 func (s *stat) add(d time.Duration, ok bool) {
@@ -145,7 +146,9 @@ func (s *stat) report(label string, elapsed time.Duration) result {
 		QPS: float64(n) / elapsed.Seconds(), P50ms: q(.5), P95ms: q(.95), P99ms: q(.99), MaxMs: q(1), Timestamp: time.Now().Format(time.RFC3339)}
 	fmt.Printf("%-18s total=%-8d err=%-6d qps=%-9.1f p50=%.1fms p95=%.1fms p99=%.1fms max=%.1fms\n",
 		label, r.Total, r.Errors, r.QPS, r.P50ms, r.P95ms, r.P99ms, r.MaxMs)
-	return r
+	r0 := r
+	s.kinds.Range(func(k, v any) bool { fmt.Printf("    error %v: %d\n", k, v.(*atomic.Int64).Load()); return true })
+	return r0
 }
 
 // run 并发执行 fn 直到 ctx 结束
@@ -166,7 +169,19 @@ func run(ctx context.Context, fn func(worker int)) {
 func timed(s *stat, f func() (int, error)) {
 	t := time.Now()
 	code, err := f()
-	s.add(time.Since(t), err == nil && code == 200)
+	ok := err == nil && code == 200
+	if !ok {
+		k := fmt.Sprintf("http=%d", code)
+		if err != nil {
+			k = "neterr:" + err.Error()
+			if len(k) > 80 {
+				k = k[:80]
+			}
+		}
+		v, _ := s.kinds.LoadOrStore(k, new(atomic.Int64))
+		v.(*atomic.Int64).Add(1)
+	}
+	s.add(time.Since(t), ok)
 }
 
 func latestNoteIDs(n int) []int64 {
@@ -320,3 +335,4 @@ func splitInts(s string) []int {
 	}
 	return out
 }
+
