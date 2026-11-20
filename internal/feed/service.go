@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"time"
 	"xbs/internal/note"
+	"xbs/internal/pkg/metrics"
 	"xbs/internal/pkg/mq"
 
 	"github.com/redis/go-redis/v9"
@@ -41,10 +43,13 @@ func NewService(rdb *redis.Client, notes NoteLister, follows FollowerLister, inb
 
 // HandleFanout 把笔记推入每个粉丝的 Inbox(ZSet)，并修剪最新 InboxMax 条
 func (s *service) HandleFanout(ctx context.Context, ev mq.FanoutEvent) error {
+	start := time.Now()
+	defer func() { metrics.FanoutDuration.Observe(time.Since(start).Seconds()) }()
 	fans, err := s.follows.FollowerIDs(ctx, ev.AuthorID)
 	if err != nil {
 		return err
 	}
+	metrics.FanoutWrites.Add(float64(len(fans)))
 	for _, fanID := range fans {
 		key := InboxKey(fanID)
 		if err := s.rdb.ZAdd(ctx, key, redis.Z{

@@ -19,6 +19,7 @@ import (
 	"xbs/internal/pkg/config"
 	"xbs/internal/pkg/db"
 	"xbs/internal/pkg/errs"
+	"xbs/internal/pkg/metrics"
 	"xbs/internal/pkg/middleware"
 	"xbs/internal/pkg/mq"
 	"xbs/internal/pkg/response"
@@ -46,7 +47,8 @@ func main() {
 	}
 	rdb := db.NewRedis(cfg.Redis.Addr, cfg.Redis.Password, cfg.Redis.DB)
 	r := gin.New()
-	r.Use(middleware.RequestID(), middleware.Logger(), gin.Recovery())
+	r.Use(middleware.RequestID(), middleware.Logger(), gin.Recovery(), metrics.GinMiddleware())
+	go func() { _ = metrics.Serve(":9100") }() // /metrics + pprof
 	r.GET("healthz", func(c *gin.Context) {
 		sqlDB, _ := gormDB.DB()
 		if err := sqlDB.Ping(); err != nil {

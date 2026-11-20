@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"time"
 
+	"xbs/internal/pkg/metrics"
+
 	amqp "github.com/rabbitmq/amqp091-go"
 )
 
@@ -95,8 +97,10 @@ func (m *MQ) Consume(queue string, handler func(body []byte) error) error {
 			if err != nil {
 				slog.Error("consume failed, drop/dlq", "queue", queue, "err", err)
 				_ = d.Nack(false, false)
+				metrics.ConsumeTotal.WithLabelValues(queue, "fail").Inc()
 			} else {
 				_ = d.Ack(false)
+				metrics.ConsumeTotal.WithLabelValues(queue, "ok").Inc()
 			}
 		}
 	}()

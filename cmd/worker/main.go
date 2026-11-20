@@ -12,6 +12,7 @@ import (
 	"xbs/internal/pkg/cache"
 	"xbs/internal/pkg/config"
 	"xbs/internal/pkg/db"
+	"xbs/internal/pkg/metrics"
 	"xbs/internal/pkg/mq"
 	"xbs/internal/pkg/snowflake"
 	"xbs/internal/user"
@@ -40,6 +41,7 @@ func main() {
 		os.Exit(1)
 	}
 	defer m.Close()
+	go func() { _ = metrics.Serve(":9101") }() // worker 指标 + pprof
 
 	userSvc := user.NewService(user.NewRepository(gormDB), nil, cfg.JWT.Secret, time.Duration(cfg.JWT.ExpireHours)*time.Hour)
 	noteSvc := note.NewService(note.NewRepository(gormDB), nil, nil, rdb, cache.New(rdb), userSvc)
