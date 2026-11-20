@@ -70,9 +70,9 @@ func main() {
 	}
 	userSvc := user.NewService(user.NewRepository(gormDB), st, cfg.JWT.Secret, time.Duration(cfg.JWT.ExpireHours)*time.Hour)
 	user.RegisterRoutes(r.Group("/api/v1"), user.NewHandler(userSvc), cfg.JWT.Secret)
-	m, err := mq.New(cfg.RabbitMQ.URL)
+	m, err := mq.New(cfg.Kafka.Brokers, cfg.Kafka.Group)
 	if err != nil {
-		slog.Error("连接 rabbitmq", "err", err)
+		slog.Error("连接 kafka", "err", err)
 		os.Exit(1)
 	}
 	defer m.Close()

@@ -23,6 +23,8 @@ type LikeRepository interface {
 	Delete(ctx context.Context, userID, noteID int64) (deleted bool, err error)
 	CountByNote(ctx context.Context, noteID int64) (int64, error)
 	UserIDsByNote(ctx context.Context, noteID int64) ([]int64, error)
+	BatchInsertIgnore(ctx context.Context, noteID int64, userIDs []int64) (int64, error)
+	BatchDeleteByNote(ctx context.Context, noteID int64, userIDs []int64) (int64, error)
 }
 
 type CollectRepository interface {
@@ -30,6 +32,8 @@ type CollectRepository interface {
 	Delete(ctx context.Context, userID, noteID int64) (deleted bool, err error)
 	CountByNote(ctx context.Context, noteID int64) (int64, error)
 	UserIDsByNote(ctx context.Context, noteID int64) ([]int64, error)
+	BatchInsertIgnore(ctx context.Context, noteID int64, userIDs []int64) (int64, error)
+	BatchDeleteByNote(ctx context.Context, noteID int64, userIDs []int64) (int64, error)
 }
 
 type CommentRepository interface {
@@ -208,4 +212,44 @@ func (r *gormFollowRepo) CountFollowersBatch(ctx context.Context, ids []int64) (
 		out[x.FolloweeID] = x.N
 	}
 	return out, err
+}
+
+func (r *gormLikeRepo) BatchInsertIgnore(ctx context.Context, noteID int64, userIDs []int64) (int64, error) {
+	if len(userIDs) == 0 {
+		return 0, nil
+	}
+	rows := make([]Like, 0, len(userIDs))
+	for _, uid := range userIDs {
+		rows = append(rows, Like{UserID: uid, NoteID: noteID})
+	}
+	res := r.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(&rows, 500)
+	return res.RowsAffected, res.Error
+}
+
+func (r *gormLikeRepo) BatchDeleteByNote(ctx context.Context, noteID int64, userIDs []int64) (int64, error) {
+	if len(userIDs) == 0 {
+		return 0, nil
+	}
+	res := r.db.WithContext(ctx).Where("note_id = ? AND user_id IN ?", noteID, userIDs).Delete(&Like{})
+	return res.RowsAffected, res.Error
+}
+
+func (r *gormCollectRepo) BatchInsertIgnore(ctx context.Context, noteID int64, userIDs []int64) (int64, error) {
+	if len(userIDs) == 0 {
+		return 0, nil
+	}
+	rows := make([]Collect, 0, len(userIDs))
+	for _, uid := range userIDs {
+		rows = append(rows, Collect{UserID: uid, NoteID: noteID})
+	}
+	res := r.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(&rows, 500)
+	return res.RowsAffected, res.Error
+}
+
+func (r *gormCollectRepo) BatchDeleteByNote(ctx context.Context, noteID int64, userIDs []int64) (int64, error) {
+	if len(userIDs) == 0 {
+		return 0, nil
+	}
+	res := r.db.WithContext(ctx).Where("note_id = ? AND user_id IN ?", noteID, userIDs).Delete(&Collect{})
+	return res.RowsAffected, res.Error
 }

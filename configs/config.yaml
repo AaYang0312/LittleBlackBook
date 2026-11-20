@@ -8,6 +8,10 @@ redis:
   db: 0
 rabbitmq:
   url: "amqp://guest:guest@127.0.0.1:5672/"
+kafka:
+  brokers:
+    - "127.0.0.1:9092"
+  group: "xbs-worker"
 minio:
   endpoint: "127.0.0.1:9000"
   public_endpoint: "10.0.2.2:9000"

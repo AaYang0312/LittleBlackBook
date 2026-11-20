@@ -21,6 +21,10 @@ type Config struct {
 	RabbitMQ struct {
 		URL string `yaml:"url"`
 	} `yaml:"rabbitmq"`
+	Kafka struct {
+		Brokers []string `yaml:"brokers"`
+		Group   string   `yaml:"group"`
+	} `yaml:"kafka"`
 	MinIO struct {
 		Endpoint       string `yaml:"endpoint"`
 		PublicEndpoint string `yaml:"public_endpoint"`

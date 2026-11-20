@@ -33,6 +33,7 @@ type Service interface {
 	Uncollect(ctx context.Context, userID, noteID int64) error
 
 	ApplyLikeEvent(ctx context.Context, ev mq.LikeEvent) error
+	ApplyLikeEventsBatch(ctx context.Context, evs []mq.LikeEvent) error
 	//
 	CreateComment(ctx context.Context, userID, noteID int64, content string, parentID, replyTo int64) (*CommentDTO, error)
 	ListComments(ctx context.Context, noteID, cursor int64, size int) ([]*CommentDTO, error)
@@ -64,7 +65,7 @@ func NewService(repos *Repos, rdb *redis.Client, m *mq.MQ, noteSvc noteCounter, 
 		if m == nil {
 			return nil
 		}
-		return m.Publish(ctx, mq.QueueLikeEvent, ev)
+		return m.PublishKey(ctx, mq.QueueLikeEvent, strconv.FormatInt(ev.NoteID, 10), ev)
 	}
 	return svc
 }
@@ -452,4 +453,79 @@ func (s *service) followerCounts(ctx context.Context, ids []int64) (map[int64]in
 		_, _ = pipe.Exec(ctx)
 	}
 	return out, nil
+}
+
+// ApplyLikeEventsBatch 批量折叠并聚合落库：
+// 1. 同一 (kind, noteID, userID) 在批内折叠为最后一次状态
+// 2. 按 (kind, noteID) 分组做批量 INSERT IGNORE / DELETE，用 RowsAffected 算真实净增量
+// 3. 每个笔记每批仅执行一次 notes 计数 UPDATE，消除热点笔记行锁争用
+func (s *service) ApplyLikeEventsBatch(ctx context.Context, evs []mq.LikeEvent) error {
+	if len(evs) == 0 {
+		return nil
+	}
+	type key struct {
+		kind           string
+		noteID, userID int64
+	}
+	folded := make(map[key]int, len(evs))
+	for _, ev := range evs {
+		if ev.Kind != counter.KindLike && ev.Kind != counter.KindCollect {
+			continue
+		}
+		folded[key{kind: ev.Kind, noteID: ev.NoteID, userID: ev.UserID}] = ev.Delta
+	}
+
+	type groupKey struct {
+		kind   string
+		noteID int64
+	}
+	type ops struct {
+		adds []int64
+		dels []int64
+	}
+	groups := make(map[groupKey]*ops)
+	for k, delta := range folded {
+		gk := groupKey{kind: k.kind, noteID: k.noteID}
+		g, ok := groups[gk]
+		if !ok {
+			g = &ops{}
+			groups[gk] = g
+		}
+		if delta > 0 {
+			g.adds = append(g.adds, k.userID)
+		} else if delta < 0 {
+			g.dels = append(g.dels, k.userID)
+		}
+	}
+
+	for gk, g := range groups {
+		var repo interface {
+			BatchInsertIgnore(ctx context.Context, noteID int64, userIDs []int64) (int64, error)
+			BatchDeleteByNote(ctx context.Context, noteID int64, userIDs []int64) (int64, error)
+		}
+		var field string
+		if gk.kind == counter.KindLike {
+			repo, field = s.repos.Like, "like_count"
+		} else {
+			repo, field = s.repos.Collect, "collect_count"
+		}
+		var inserted, deleted int64
+		var err error
+		if len(g.adds) > 0 {
+			if inserted, err = repo.BatchInsertIgnore(ctx, gk.noteID, g.adds); err != nil {
+				return err
+			}
+		}
+		if len(g.dels) > 0 {
+			if deleted, err = repo.BatchDeleteByNote(ctx, gk.noteID, g.dels); err != nil {
+				return err
+			}
+		}
+		if net := int(inserted - deleted); net != 0 {
+			if err := s.noteSvc.AddCountDelta(ctx, gk.noteID, field, net); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

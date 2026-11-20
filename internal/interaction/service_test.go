@@ -498,3 +498,51 @@ func TestRebuildCountsIncludesBitmap(t *testing.T) {
 		t.Fatalf("bitmap rebuild failed: 10=%d 25=%d 99=%d", b10, b25, b99)
 	}
 }
+
+func (f *fakeLikeRepo) BatchInsertIgnore(_ context.Context, b int64, uids []int64) (int64, error) {
+	var n int64
+	for _, a := range uids {
+		k := [2]int64{a, b}
+		if !f.pairs[k] {
+			f.pairs[k] = true
+			n++
+		}
+	}
+	return n, nil
+}
+func (f *fakeLikeRepo) BatchDeleteByNote(_ context.Context, b int64, uids []int64) (int64, error) {
+	var n int64
+	for _, a := range uids {
+		k := [2]int64{a, b}
+		if f.pairs[k] {
+			delete(f.pairs, k)
+			n++
+		}
+	}
+	return n, nil
+}
+func (f *fakeCollectRepo) BatchInsertIgnore(ctx context.Context, b int64, uids []int64) (int64, error) {
+	return f.inner.BatchInsertIgnore(ctx, b, uids)
+}
+func (f *fakeCollectRepo) BatchDeleteByNote(ctx context.Context, b int64, uids []int64) (int64, error) {
+	return f.inner.BatchDeleteByNote(ctx, b, uids)
+}
+
+func TestApplyLikeEventsBatchFolding(t *testing.T) {
+	likes := newFakeLikeRepo()
+	nc := &fakeNoteCounter{}
+	svc := NewServiceForTest(&Repos{Like: likes, Collect: newFakeLikeRepoAdapter()}, nil, nil, nc, nil)
+	evs := []mq.LikeEvent{
+		{Kind: "like", NoteID: 100, UserID: 1, Delta: 1},
+		{Kind: "like", NoteID: 100, UserID: 2, Delta: 1},
+		{Kind: "like", NoteID: 100, UserID: 1, Delta: -1}, // 批内折叠：用户 1 点赞后取消 → 仅尝试 delete
+		{Kind: "like", NoteID: 100, UserID: 3, Delta: 1},
+	}
+	if err := svc.ApplyLikeEventsBatch(context.Background(), evs); err != nil {
+		t.Fatal(err)
+	}
+	// 用户 2 和 3 生效，净增 +2，且 AddCountDelta 只调用 1 次
+	if len(nc.deltas) != 1 || nc.deltas[0] != 2 {
+		t.Fatalf("deltas=%v, want [2]", nc.deltas)
+	}
+}
