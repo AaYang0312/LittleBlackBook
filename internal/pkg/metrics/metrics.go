@@ -28,6 +28,10 @@ var (
 	FanoutWrites = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "xbs_feed_fanout_writes_total", Help: "inbox 写入次数",
 	})
+	// FanoutSkippedBigV 因粉丝数超阈值而改走拉模式、跳过写 inbox 的笔记数
+	FanoutSkippedBigV = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "xbs_feed_fanout_skipped_bigv_total", Help: "大 V 笔记（拉模式）数",
+	})
 	// FanoutDuration 单条笔记分发耗时
 	FanoutDuration = prometheus.NewHistogram(prometheus.HistogramOpts{
 		Name: "xbs_feed_fanout_duration_seconds", Help: "单条笔记分发耗时",
@@ -36,7 +40,7 @@ var (
 )
 
 func init() {
-	prometheus.MustRegister(httpDuration, ConsumeTotal, FanoutWrites, FanoutDuration)
+	prometheus.MustRegister(httpDuration, ConsumeTotal, FanoutWrites, FanoutSkippedBigV, FanoutDuration)
 }
 
 // GinMiddleware 记录路由模板（非原始路径，避免高基数）耗时。
@@ -62,3 +66,4 @@ func Serve(addr string) error {
 	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
 	return http.ListenAndServe(addr, mux)
 }
+

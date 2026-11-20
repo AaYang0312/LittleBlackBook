@@ -18,6 +18,8 @@ data class FollowingUiState(
     val isLoadingMore: Boolean = false,
     val hasMore: Boolean = true,
     val loadMoreError: Boolean = false,
+    /** 下一页游标（服务端返回的 next_cursor），首页为 null。 */
+    val nextCursor: String? = null,
 )
 
 private const val PAGE_SIZE = 20
@@ -36,9 +38,11 @@ class FollowingViewModel @Inject constructor(
         if (_uiState.value.isRefreshing || _uiState.value.isLoadingMore) return
         viewModelScope.launch {
             _uiState.update { it.copy(isRefreshing = true, loadMoreError = false) }
-            repo.following(offset = 0, size = PAGE_SIZE)
-                .onSuccess { list ->
-                    _uiState.update { it.copy(items = list, hasMore = list.size >= PAGE_SIZE) }
+            repo.following(cursor = null, size = PAGE_SIZE)
+                .onSuccess { page ->
+                    _uiState.update {
+                        it.copy(items = page.list, hasMore = page.hasMore, nextCursor = page.nextCursor.ifEmpty { null })
+                    }
                 }
                 .onFailure { _uiState.update { it.copy(loadMoreError = it.items.isNotEmpty()) } }
             _uiState.update { it.copy(isRefreshing = false) }
@@ -50,10 +54,14 @@ class FollowingViewModel @Inject constructor(
         if (s.isRefreshing || s.isLoadingMore || !s.hasMore) return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingMore = true, loadMoreError = false) }
-            repo.following(offset = s.items.size, size = PAGE_SIZE)
-                .onSuccess { list ->
+            repo.following(cursor = s.nextCursor, size = PAGE_SIZE)
+                .onSuccess { page ->
                     _uiState.update {
-                        it.copy(items = it.items + list, hasMore = list.size >= PAGE_SIZE)
+                        it.copy(
+                            items = it.items + page.list,
+                            hasMore = page.hasMore,
+                            nextCursor = page.nextCursor.ifEmpty { null },
+                        )
                     }
                 }
                 .onFailure { _uiState.update { it.copy(loadMoreError = true) } }
@@ -61,3 +69,4 @@ class FollowingViewModel @Inject constructor(
         }
     }
 }
+

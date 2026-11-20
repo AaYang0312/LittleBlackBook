@@ -34,6 +34,14 @@ data class NotePage(
     @SerialName("has_more") val hasMore: Boolean = false,
 )
 
+/** 关注页分页：游标是 "ts:noteId" 字符串（不是数字），空串表示没有更多。 */
+@Serializable
+data class FeedPage(
+    val list: List<NoteDto> = emptyList(),
+    @SerialName("next_cursor") val nextCursor: String = "",
+    @SerialName("has_more") val hasMore: Boolean = false,
+)
+
 @Serializable
 data class CommentDto(
     val id: Long,
@@ -49,3 +57,4 @@ data class CommentDto(
 @Serializable data class PublishReq(val title: String, val content: String, val images: List<String>)
 @Serializable data class UploadResp(val url: String)
 @Serializable data class CommentReq(val content: String)
+

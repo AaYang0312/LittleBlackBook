@@ -58,7 +58,8 @@ func main() {
 		os.Exit(1)
 	}
 	slog.Info("worker started")
-	feedSvc := feed.NewService(rdb, noteSvc, interactionSvc, 500)
+	feedSvc := feed.NewService(rdb, noteSvc, interactionSvc, cfg.Feed.InboxMax,
+		feed.WithBigVThreshold(cfg.Feed.BigVThreshold), feed.WithOutboxMax(cfg.Feed.OutboxMax))
 	if err := m.Consume(mq.QueueFeedFanout, func(body []byte) error {
 		var ev mq.FanoutEvent
 		if err := json.Unmarshal(body, &ev); err != nil {
@@ -71,3 +72,4 @@ func main() {
 	}
 	select {}
 }
+

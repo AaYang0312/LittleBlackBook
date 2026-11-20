@@ -33,6 +33,11 @@ type Config struct {
 		Secret      string `yaml:"secret"`
 		ExpireHours int    `yaml:"expire_hours"`
 	} `yaml:"jwt"`
+	Feed struct {
+		InboxMax      int   `yaml:"inbox_max"`
+		OutboxMax     int64 `yaml:"outbox_max"`
+		BigVThreshold int64 `yaml:"bigv_threshold"`
+	} `yaml:"feed"`
 	Snowflake struct {
 		Node int64 `yaml:"node"`
 	} `yaml:"snowflake"`
@@ -49,3 +54,4 @@ func Load(path string) (*Config, error) {
 	}
 	return &c, nil
 }
+

@@ -20,3 +20,10 @@ jwt:
   expire_hours: 72
 snowflake:
   node: 1
+feed:
+  inbox_max: 500
+  outbox_max: 1000
+  # 粉丝数 >= 阈值的作者走拉模式（读扩散）。简历设计值为 100000；压测数据里大 V 仅 5 万粉丝，故压测用 20000。0 = 关闭推拉结合（纯推）。
+  bigv_threshold: 20000
+
+

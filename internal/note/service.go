@@ -32,6 +32,8 @@ type Service interface {
 	ListAllIDs(ctx context.Context) ([]int64, error)
 	SetCounts(ctx context.Context, id int64, like, collect, comment int64) error
 	ListByUser(ctx context.Context, userID, cursor int64, size int) (*Page, error)
+	// ListByAuthorsBefore 关注页回源：多作者笔记，严格早于游标 (beforeSec, beforeID)。
+	ListByAuthorsBefore(ctx context.Context, authorIDs []int64, beforeSec, beforeID int64, size int) ([]*NoteDTO, error)
 }
 
 type UserLookup interface {
@@ -95,6 +97,46 @@ func (s *service) overlayCounts(ctx context.Context, dto *NoteDTO) {
 		dto.CommentCount = v
 	}
 }
+// overlayCountsBatch 一次 MGET 覆盖一批 DTO 的计数（列表接口用，避免每条 3 次 RTT）。
+func (s *service) overlayCountsBatch(ctx context.Context, dtos []*NoteDTO) {
+	if s.rdb == nil || len(dtos) == 0 {
+		return
+	}
+	ids := make([]int64, len(dtos))
+	for i, d := range dtos {
+		ids[i] = d.ID
+	}
+	like, collect, comment, err := counter.MGetAll(ctx, s.rdb, ids)
+	if err != nil {
+		return
+	}
+	for i, d := range dtos {
+		if like[i] >= 0 {
+			d.LikeCount = like[i]
+		}
+		if collect[i] >= 0 {
+			d.CollectCount = collect[i]
+		}
+		if comment[i] >= 0 {
+			d.CommentCount = comment[i]
+		}
+	}
+}
+
+func (s *service) ListByAuthorsBefore(ctx context.Context, authorIDs []int64, beforeSec, beforeID int64, size int) ([]*NoteDTO, error) {
+	ns, err := s.repo.ListByAuthorsBefore(ctx, authorIDs, beforeSec, beforeID, size)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*NoteDTO, 0, len(ns))
+	for _, n := range ns {
+		out = append(out, toDTO(n))
+	}
+	s.overlayCountsBatch(ctx, out)
+	s.enrichAuthors(ctx, out)
+	return out, nil
+}
+
 func (s *service) Detail(ctx context.Context, id int64) (*NoteDTO, error) {
 	key := fmt.Sprintf("note:cache:%d", id)
 	raw, err := s.c.GetOrLoad(ctx, key, time.Hour, func(ctx context.Context) (string, error) {
@@ -129,10 +171,9 @@ func (s *service) BatchByIDs(ctx context.Context, ids []int64) ([]*NoteDTO, erro
 	}
 	out := make([]*NoteDTO, 0, len(ns))
 	for _, n := range ns {
-		dto := toDTO(n)
-		s.overlayCounts(ctx, dto)
-		out = append(out, dto)
+		out = append(out, toDTO(n))
 	}
+	s.overlayCountsBatch(ctx, out)
 	s.enrichAuthors(ctx, out)
 	return out, nil
 }
@@ -150,10 +191,9 @@ func (s *service) Latest(ctx context.Context, cursor int64, size int) (*Page, er
 		ns = ns[:size]
 	}
 	for _, n := range ns {
-		dto := toDTO(n)
-		s.overlayCounts(ctx, dto)
-		p.List = append(p.List, dto)
+		p.List = append(p.List, toDTO(n))
 	}
+	s.overlayCountsBatch(ctx, p.List)
 	if len(p.List) > 0 {
 		p.NextCursor = p.List[len(p.List)-1].ID
 	}
@@ -227,13 +267,14 @@ func (s *service) ListByUser(ctx context.Context, userID, cursor int64, size int
 		ns = ns[:size]
 	}
 	for _, n := range ns {
-		dto := toDTO(n)
-		s.overlayCounts(ctx, dto)
-		p.List = append(p.List, dto)
+		p.List = append(p.List, toDTO(n))
 	}
+	s.overlayCountsBatch(ctx, p.List)
 	s.enrichAuthors(ctx, p.List)
 	if len(p.List) > 0 {
 		p.NextCursor = p.List[len(p.List)-1].ID
 	}
 	return p, nil
 }
+
+

@@ -1,1 +1,6 @@
 2026-11-21T01:25:16 [pipeline-only] writes_per_s=171079
+2026-11-21T01:32:49 [push-pull(bigv>=20000)] writes_per_s=245
+2026-11-21T01:33:42 [push-pull(20000) ratio=0.05 total=2000] notes_per_s=286.7 drain_s=6.98 PUBLISHED total=2000 bigv=89 send_seconds=0.88
+2026-11-21T01:33:59 [push-pull(20000) ratio=0.005 total=4000] notes_per_s=280.2 drain_s=14.27 PUBLISHED total=4000 bigv=33 send_seconds=1.81
+2026-11-21T01:36:12 [pure-push+pipeline ratio=0.05 total=2000] notes_per_s=17.7 drain_s=112.99 PUBLISHED total=2000 bigv=89 send_seconds=1.00
+2026-11-21T01:37:08 [pure-push+pipeline ratio=0.005 total=4000] notes_per_s=74.7 drain_s=53.56 PUBLISHED total=4000 bigv=34 send_seconds=1.91

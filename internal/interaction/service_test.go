@@ -434,3 +434,34 @@ func TestCommentAuthorEnrichment(t *testing.T) {
 		t.Fatalf("reply authors not enriched: author=%+v replyTo=%+v", r.Author, r.ReplyToAuthor)
 	}
 }
+
+func (f *fakeFollowRepo) FolloweeIDs(_ context.Context, a int64) ([]int64, error) {
+	var out []int64
+	for k := range f.pairs {
+		if k[0] == a {
+			out = append(out, k[1])
+		}
+	}
+	return out, nil
+}
+func (f *fakeFollowRepo) CountFollowers(_ context.Context, b int64) (int64, error) {
+	var n int64
+	for k := range f.pairs {
+		if k[1] == b {
+			n++
+		}
+	}
+	return n, nil
+}
+
+
+func (f *fakeFollowRepo) CountFollowersBatch(ctx context.Context, ids []int64) (map[int64]int64, error) {
+	out := map[int64]int64{}
+	for _, id := range ids {
+		n, _ := f.CountFollowers(ctx, id)
+		if n > 0 {
+			out[id] = n
+		}
+	}
+	return out, nil
+}

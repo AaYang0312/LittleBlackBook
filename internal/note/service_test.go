@@ -221,3 +221,7 @@ func TestListByUser(t *testing.T) {
 		}
 	}
 }
+
+func (f *fakeRepo) ListByAuthorsBefore(_ context.Context, _ []int64, _, _ int64, _ int) ([]*note.Note, error) {
+	return nil, nil
+}

@@ -2,6 +2,7 @@ package note
 
 import (
 	"context"
+	"time"
 
 	"gorm.io/gorm"
 )
@@ -16,6 +17,7 @@ type Repository interface {
 	ListAllIDs(ctx context.Context) ([]int64, error)
 	SetCounts(ctx context.Context, id int64, like, collect, comment int64) error
 	ListByUser(ctx context.Context, userID, cursor int64, size int) ([]*Note, error)
+	ListByAuthorsBefore(ctx context.Context, authorIDs []int64, beforeSec, beforeID int64, size int) ([]*Note, error)
 }
 type gormRepo struct{ db *gorm.DB }
 
@@ -85,3 +87,20 @@ func (r *gormRepo) ListByUser(ctx context.Context, userID, cursor int64, size in
 	err := q.Order("id DESC").Limit(size + 1).Find(&ns).Error
 	return ns, err
 }
+
+// ListByAuthorsBefore 多作者笔记按 (created_at, id) 倒序，取严格早于游标 (beforeSec, beforeID) 的 size 条。
+// beforeSec=0 表示不限。用于 Redis timeline 覆盖不到时的回源（关注页深翻）。
+func (r *gormRepo) ListByAuthorsBefore(ctx context.Context, authorIDs []int64, beforeSec, beforeID int64, size int) ([]*Note, error) {
+	var ns []*Note
+	if len(authorIDs) == 0 {
+		return ns, nil
+	}
+	q := r.db.WithContext(ctx).Where("user_id IN ? AND status = 0", authorIDs)
+	if beforeSec > 0 {
+		t := time.Unix(beforeSec, 0)
+		q = q.Where("created_at < ? OR (created_at = ? AND id < ?)", t, t, beforeID)
+	}
+	err := q.Order("created_at DESC, id DESC").Limit(size).Find(&ns).Error
+	return ns, err
+}
+

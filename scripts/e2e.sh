@@ -49,7 +49,7 @@ CC=$(req GET "/notes/$NOTE_ID" "" | jq -r '.data.comment_count')
 [ "$CC" = "1" ] || { echo "comment_count=$CC, want 1"; exit 1; }
 
 echo "== 关注页 feed =="
-HIT=$(req GET "/feed/following?size=20" "$BT" | jq --argjson id "$NOTE_ID" '[.data[] | select(.id==$id)] | length')
+HIT=$(req GET "/feed/following?size=20" "$BT" | jq --argjson id "$NOTE_ID" '[.data.list[] | select(.id==$id)] | length')
 [ "$HIT" = "1" ] || { echo "feed missing note $NOTE_ID"; exit 1; }
 
 echo "== 修改资料/头像 =="

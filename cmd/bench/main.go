@@ -41,6 +41,9 @@ var (
 	pageSize = flag.Int("size", 20, "每页条数")
 	hot      = flag.Int("hot", 100, "detail 场景热点笔记数")
 	author   = flag.Int("author", 1, "publish 场景发帖用户 id")
+	mixRatio = flag.Float64("mix-bigv-ratio", 0, "publish 混合模式：发帖作者为大 V(id 1..5) 的概率；>0 时其余发帖由 -normal-author 发")
+	normalAu = flag.Int("normal-author", 1234, "混合模式的普通作者 id")
+	total    = flag.Int("total", 0, "publish 混合模式的发帖总条数（>0 时发完即止，忽略 -d）")
 	out      = flag.String("out", "", "把结果以 JSON 追加到该文件")
 )
 
@@ -225,23 +228,44 @@ func main() {
 
 	switch *scenario {
 	case "following":
-		var ds []int
-		for _, p := range splitInts(*pages) {
-			ds = append(ds, p)
-		}
+		// 游标翻页：每次请求随机一个用户，从首页开始连续翻 maxDepth 页，
+		// 分别统计 -pages 指定页序号（如 1,10,25）的单次请求延迟。
+		ds := splitInts(*pages)
+		maxDepth := 0
 		stats := map[int]*stat{}
 		for _, d := range ds {
 			stats[d] = &stat{}
+			maxDepth = max(maxDepth, d)
 		}
 		ts := tokens(*users, *firstUID)
 		start := time.Now()
 		run(ctx, func(w int) {
-			d := ds[rngs[w].Intn(len(ds))]
 			tok := ts[rngs[w].Intn(len(ts))]
-			timed(stats[d], func() (int, error) {
-				code, _, err := do("GET", fmt.Sprintf("/feed/following?offset=%d&size=%d", (d-1)**pageSize, *pageSize), tok, nil)
-				return code, err
-			})
+			cur := ""
+			for p := 1; p <= maxDepth && ctx.Err() == nil; p++ {
+				var body []byte
+				var code int
+				var err error
+				t := time.Now()
+				code, body, err = do("GET", fmt.Sprintf("/feed/following?size=%d&cursor=%s", *pageSize, cur), tok, nil)
+				if s, ok := stats[p]; ok {
+					s.add(time.Since(t), err == nil && code == 200)
+				}
+				if err != nil || code != 200 {
+					return
+				}
+				var r struct {
+					Data struct {
+						NextCursor string `json:"next_cursor"`
+						HasMore    bool   `json:"has_more"`
+					} `json:"data"`
+				}
+				_ = json.Unmarshal(body, &r)
+				if !r.Data.HasMore {
+					return
+				}
+				cur = r.Data.NextCursor
+			}
 		})
 		el := time.Since(start)
 		for _, d := range ds {
@@ -291,6 +315,37 @@ func main() {
 		results = append(results, s.report("like-burst", time.Since(start)))
 		fmt.Printf("note_id=%d  (压测后检查 MySQL Innodb_row_lock_* 与 worker 积压消化时间)\n", ids[0])
 	case "publish":
+		if *mixRatio > 0 {
+			bigTok := make([]string, 5)
+			for i := range bigTok {
+				bigTok[i] = login(i + 1)
+			}
+			normTok := login(*normalAu)
+			var sent atomic.Int64
+			var bigCnt atomic.Int64
+			s := &stat{}
+			ctx2, cancel2 := context.WithCancel(context.Background())
+			start := time.Now()
+			run(ctx2, func(w int) {
+				n := sent.Add(1)
+				if int(n) > *total {
+					cancel2()
+					return
+				}
+				tok := normTok
+				if rngs[w].Float64() < *mixRatio {
+					tok = bigTok[rngs[w].Intn(len(bigTok))]
+					bigCnt.Add(1)
+				}
+				timed(s, func() (int, error) {
+					code, _, err := do("POST", "/notes", tok, map[string]any{"title": "bench", "content": "bench", "images": []string{"http://localhost/img/1.jpg"}})
+					return code, err
+				})
+			})
+			results = append(results, s.report(fmt.Sprintf("publish-mix-%.3f", *mixRatio), time.Since(start)))
+			fmt.Printf("PUBLISHED total=%d bigv=%d send_seconds=%.2f\n", *total, bigCnt.Load(), time.Since(start).Seconds())
+			break
+		}
 		tok := login(*author)
 		s := &stat{}
 		start := time.Now()
@@ -335,4 +390,8 @@ func splitInts(s string) []int {
 	}
 	return out
 }
+
+
+
+
 

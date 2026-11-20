@@ -64,15 +64,20 @@ make e2e             # 跑全链路验收脚本
 | `POST/DELETE /notes/{id}/like` `POST/DELETE /notes/{id}/collect` | 点赞/收藏（Redis 判重幂等） |
 | `POST /notes/{id}/comments` `GET /notes/{id}/comments` | 评论（POST 可选 `parent_id`/`reply_to`；GET 仅顶级评论，带 `reply_count`） |
 | `GET /notes/{id}/comments/{cid}/replies` | 展开回复（游标分页，正序） |
-| `GET /feed/following` | 关注页 Feed（推模式 inbox） |
+| `GET /feed/following` | 关注页 Feed（推拉结合 + 游标分页：`?cursor=&size=`，返回 `{list,next_cursor,has_more}`） |
 | `POST /internal/rebuild-counts` | 计数重建（内网接口，无 JWT） |
 
 ## 核心设计决策与面试话术
 
-### 1. Feed 推模式（fan-out on write），发现页为何不用 timeline
+### 1. Feed 推拉结合（fan-out on write + fan-out on read），发现页为何不用 timeline
 
-- 关注页有关注关系作为集合边界，发布时把笔记推入每个粉丝的 `feed:inbox:{uid}`（ZSet，score=发布时间戳，修剪至最新 500 条），读路径只需 `ZREVRANGE` + 批量查详情，**读 O(1)**
+- **普通作者（粉丝数 < `feed.bigv_threshold`）走推**：发布时 worker 把笔记 pipeline 分批（每批 500 个粉丝）写入每个粉丝的 `feed:inbox:{uid}`（ZSet，score=毫秒时间戳，修剪至最新 500 条）
+- **大 V 走拉**：只写自己的 `feed:outbox:{uid}`（最新 1000 条），不写任何粉丝的 inbox，写放大从“粉丝数”降到 1；粉丝刷关注页时，一次 pipeline 同时取 inbox 和所关注大 V 的 outbox，按 `(ts, noteId)` k 路归并
+- **游标分页** `cursor=ts:noteId`：同毫秒并列用 noteId 打破；相比 offset，翻页中间有新笔记插入也不会重复/漏读，深翻页成本不随页数增长
+- **深翻页兜底**：inbox/outbox 被修剪后翻到尽头，整页回源 MySQL（`notes` 才是事实源），游标语义不变
+- **回填批量化**：一页 20 条笔记的计数用 1 次 `MGET`（原来 60 次串行 RTT），作者信息 1 次批量查询
 - 发现页面向全站笔记池**无边界**，推模式写放大为全站用户数，不可行，因此走 MySQL 游标分页（`id < cursor ORDER BY id DESC`），**不走 Redis timeline**
+- 实测与取舍见 [docs/benchmark/p1.md](docs/benchmark/p1.md)：pipeline 单独带来 173× 分发吞吐；推拉结合在大 V 发帖占比约 2% 的混合流量下再带来约 8×；200 并发翻页 P50 239ms → 52ms
 - 话术："真实方案是推荐系统多路召回 → 粗排 → 精排；本 demo 以全站最新作为召回源占位，接口契约（游标分页）与推荐场景一致，未来可平滑替换。"
 
 ### 2. 点赞异步落库 + 三层幂等
@@ -122,7 +127,7 @@ worker 消费: INSERT IGNORE likes → UPDATE notes.like_count+1 → ack
 
 ## 演进方向
 
-1. **推拉结合**：粉丝数超阈值的作者走拉模式，普通人走推模式，读时合并两路
+1. ~~推拉结合~~（已完成，见上文第 1 节与 docs/benchmark/p1.md）
 2. **发现页接推荐系统/ES** 多路召回，替换"全站最新"占位召回
 3. **布隆过滤器**替代空值缓存；sentinel/熔断替代简单降级
 4. **模块边界即微服务边界**：service 接口换 RPC（go-zero/Kratos + gRPC），user/note/interaction/feed 拆为四个服务
@@ -134,6 +139,8 @@ worker 消费: INSERT IGNORE likes → UPDATE notes.like_count+1 → ack
 | 取舍 | 说明 |
 |---|---|
 | feed_fanout 无 DLQ | 分发失败直接丢弃日志，粉丝可能漏看笔记；演进：加死信队列 + 对账任务 |
+| 取关后 inbox 旧笔记 | 仍会显示（未做读时过滤）；演进：读时按关注列表过滤或异步清理 |
+| 推/拉切换延迟 | 粉丝数缓存 10 分钟 + 大 V 列表缓存 5 分钟，阈值附近的作者最多延迟生效 |
 | `/internal/rebuild-counts` 无鉴权 | demo 内网接口，生产应加鉴权/网段限制 |
 | MinIO bucket 公共读 | demo 简化，生产应走签名 URL 私有读 |
 | `BatchByIDs` 未走缓存批量优化 | 详情批量读直接查库，演进：管道批量回填缓存 |

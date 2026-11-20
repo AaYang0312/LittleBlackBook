@@ -177,5 +177,26 @@ func warm(cfgPath string, n, bigv int, seed int64) {
 		log.Fatal(err)
 	}
 	log.Printf("warmed %d inboxes", n)
+
+	// 大 V 发件箱：各自最新 1000 条（拉模式的读取来源）
+	for v := 1; v <= bigv; v++ {
+		rs, err := db.Query("SELECT id, UNIX_TIMESTAMP(created_at)*1000 FROM notes WHERE status=0 AND user_id=? ORDER BY created_at DESC, id DESC LIMIT 1000", v)
+		if err != nil {
+			log.Fatal(err)
+		}
+		var zs []redis.Z
+		for rs.Next() {
+			var id, ts int64
+			_ = rs.Scan(&id, &ts)
+			zs = append(zs, redis.Z{Score: float64(ts), Member: id})
+		}
+		rs.Close()
+		key := fmt.Sprintf("feed:outbox:%d", v)
+		rdb.Del(ctx, key)
+		if len(zs) > 0 {
+			rdb.ZAdd(ctx, key, zs...)
+		}
+	}
+	log.Printf("warmed %d bigv outboxes", bigv)
 }
 

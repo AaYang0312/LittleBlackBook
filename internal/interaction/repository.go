@@ -12,6 +12,10 @@ type FollowRepository interface {
 	Delete(ctx context.Context, followerID, followeeID int64) error
 	IsFollowing(ctx context.Context, followerID, followeeID int64) (bool, error)
 	FollowerIDs(ctx context.Context, followeeID int64) ([]int64, error)
+	FolloweeIDs(ctx context.Context, followerID int64) ([]int64, error)
+	CountFollowers(ctx context.Context, followeeID int64) (int64, error)
+	// CountFollowersBatch 一条 GROUP BY 查询批量取粉丝数；没有粉丝的作者不在结果里（视为 0）。
+	CountFollowersBatch(ctx context.Context, followeeIDs []int64) (map[int64]int64, error)
 }
 
 type LikeRepository interface {
@@ -162,4 +166,34 @@ func NewRepository(db *gorm.DB) *Repos {
 		Collect: NewCollectRepository(db),
 		Comment: NewCommentRepository(db),
 	}
+}
+
+func (r *gormFollowRepo) FolloweeIDs(ctx context.Context, a int64) ([]int64, error) {
+	var ids []int64
+	err := r.db.WithContext(ctx).Model(&Follow{}).Where("follower_id = ?", a).Pluck("followee_id", &ids).Error
+	return ids, err
+}
+
+// CountFollowers 走 idx_followee 覆盖索引计数。
+func (r *gormFollowRepo) CountFollowers(ctx context.Context, b int64) (int64, error) {
+	var n int64
+	err := r.db.WithContext(ctx).Model(&Follow{}).Where("followee_id = ?", b).Count(&n).Error
+	return n, err
+}
+
+func (r *gormFollowRepo) CountFollowersBatch(ctx context.Context, ids []int64) (map[int64]int64, error) {
+	out := make(map[int64]int64, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var rows []struct {
+		FolloweeID int64
+		N          int64
+	}
+	err := r.db.WithContext(ctx).Model(&Follow{}).Select("followee_id, COUNT(*) AS n").
+		Where("followee_id IN ?", ids).Group("followee_id").Scan(&rows).Error
+	for _, x := range rows {
+		out[x.FolloweeID] = x.N
+	}
+	return out, err
 }

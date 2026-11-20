@@ -84,9 +84,11 @@ func main() {
 	note.RegisterRoutes(r.Group("/api/v1"), note.NewHandler(noteSvc), cfg.JWT.Secret)
 	interactionSvc := interaction.NewService(interaction.NewRepository(gormDB), rdb, m, noteSvc, userSvc)
 	interaction.RegisterRoutes(r.Group("/api/v1"), interaction.NewHandler(interactionSvc), cfg.JWT.Secret)
-	feedSvc := feed.NewService(rdb, noteSvc, interactionSvc, 500)
+	feedSvc := feed.NewService(rdb, noteSvc, interactionSvc, cfg.Feed.InboxMax,
+		feed.WithBigVThreshold(cfg.Feed.BigVThreshold), feed.WithOutboxMax(cfg.Feed.OutboxMax))
 	feed.RegisterRoutes(r.Group("/api/v1"), feed.NewHandler(feedSvc), cfg.JWT.Secret)
 	if err := r.Run(cfg.Server.Addr); err != nil {
 		slog.Error("server exit", "err", err)
 	}
 }
+

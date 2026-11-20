@@ -2,7 +2,11 @@ package interaction
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"strconv"
+	"time"
 	"xbs/internal/pkg/counter"
 	"xbs/internal/pkg/errs"
 	"xbs/internal/pkg/mq"
@@ -17,6 +21,11 @@ type Service interface {
 	Follow(ctx context.Context, me, target int64) error
 	Unfollow(ctx context.Context, me, target int64) error
 	FollowerIDs(ctx context.Context, authorID int64) ([]int64, error)
+	FolloweeIDs(ctx context.Context, userID int64) ([]int64, error)
+	// FollowerCount 粉丝数（Redis 缓存 10 分钟，缺失时 COUNT 回源），用于判断是否大 V。
+	FollowerCount(ctx context.Context, authorID int64) (int64, error)
+	// FollowedBigVs 返回 userID 关注的、粉丝数 >= threshold 的作者 ID（Redis 缓存，关注/取关时失效）。
+	FollowedBigVs(ctx context.Context, userID, threshold int64) ([]int64, error)
 
 	Like(ctx context.Context, userID, noteID int64) error
 	Unlike(ctx context.Context, userID, noteID int64) error
@@ -76,10 +85,15 @@ func (s *service) Follow(ctx context.Context, me, target int64) error {
 		}
 		return err
 	}
+	s.invalidateBigV(ctx, me)
 	return nil
 }
 func (s *service) Unfollow(ctx context.Context, me, target int64) error {
-	return s.repos.Follow.Delete(ctx, me, target)
+	if err := s.repos.Follow.Delete(ctx, me, target); err != nil {
+		return err
+	}
+	s.invalidateBigV(ctx, me)
+	return nil
 }
 
 func (s *service) FollowerIDs(ctx context.Context, authorID int64) ([]int64, error) {
@@ -313,4 +327,118 @@ func (s *service) RebuildCounts(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+const (
+	followerCountTTL = 10 * time.Minute
+	bigVListTTL      = 5 * time.Minute
+)
+
+func followerCountKey(id int64) string { return fmt.Sprintf("user:follower_count:%d", id) }
+func bigVListKey(uid int64) string     { return fmt.Sprintf("user:followed_bigv:%d", uid) }
+
+func (s *service) invalidateBigV(ctx context.Context, uid int64) {
+	if s.rdb != nil {
+		_ = s.rdb.Del(ctx, bigVListKey(uid)).Err()
+	}
+}
+
+func (s *service) FolloweeIDs(ctx context.Context, userID int64) ([]int64, error) {
+	return s.repos.Follow.FolloweeIDs(ctx, userID)
+}
+
+func (s *service) FollowerCount(ctx context.Context, authorID int64) (int64, error) {
+	if s.rdb != nil {
+		if v, err := s.rdb.Get(ctx, followerCountKey(authorID)).Int64(); err == nil {
+			return v, nil
+		}
+	}
+	n, err := s.repos.Follow.CountFollowers(ctx, authorID)
+	if err != nil {
+		return 0, err
+	}
+	if s.rdb != nil {
+		_ = s.rdb.Set(ctx, followerCountKey(authorID), n, followerCountTTL).Err()
+	}
+	return n, nil
+}
+
+func (s *service) FollowedBigVs(ctx context.Context, userID, threshold int64) ([]int64, error) {
+	key := bigVListKey(userID)
+	if s.rdb != nil {
+		if raw, err := s.rdb.Get(ctx, key).Result(); err == nil {
+			var ids []int64
+			if json.Unmarshal([]byte(raw), &ids) == nil {
+				return ids, nil
+			}
+		}
+	}
+	followees, err := s.repos.Follow.FolloweeIDs(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	counts, err := s.followerCounts(ctx, followees)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]int64, 0)
+	for _, id := range followees {
+		if counts[id] >= threshold {
+			ids = append(ids, id)
+		}
+	}
+	if s.rdb != nil {
+		b, _ := json.Marshal(ids)
+		_ = s.rdb.Set(ctx, key, b, bigVListTTL).Err()
+	}
+	return ids, nil
+}
+
+// followerCounts 批量取粉丝数：先一次 MGET 取缓存，缺失的合并成一条 GROUP BY 回源并回填缓存。
+func (s *service) followerCounts(ctx context.Context, ids []int64) (map[int64]int64, error) {
+	out := make(map[int64]int64, len(ids))
+	var miss []int64
+	if s.rdb != nil && len(ids) > 0 {
+		keys := make([]string, len(ids))
+		for i, id := range ids {
+			keys[i] = followerCountKey(id)
+		}
+		vals, err := s.rdb.MGet(ctx, keys...).Result()
+		if err == nil {
+			for i, v := range vals {
+				if str, ok := v.(string); ok {
+					if n, e := strconv.ParseInt(str, 10, 64); e == nil {
+						out[ids[i]] = n
+						continue
+					}
+				}
+				miss = append(miss, ids[i])
+			}
+		} else {
+			miss = ids
+		}
+	} else {
+		miss = ids
+	}
+	if len(miss) == 0 {
+		return out, nil
+	}
+	got, err := s.repos.Follow.CountFollowersBatch(ctx, miss)
+	if err != nil {
+		return nil, err
+	}
+	var pipe redis.Pipeliner
+	if s.rdb != nil {
+		pipe = s.rdb.Pipeline()
+	}
+	for _, id := range miss {
+		out[id] = got[id]
+		if pipe != nil {
+			pipe.Set(ctx, followerCountKey(id), got[id], followerCountTTL)
+		}
+	}
+	if pipe != nil {
+		_, _ = pipe.Exec(ctx)
+	}
+	return out, nil
 }
