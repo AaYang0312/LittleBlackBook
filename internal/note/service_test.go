@@ -6,6 +6,7 @@ import (
 	"io"
 	"sort"
 	"testing"
+	"xbs/internal/pkg/bloom"
 	"xbs/internal/pkg/cache"
 	"xbs/internal/pkg/db"
 	"xbs/internal/user"
@@ -18,7 +19,10 @@ import (
 	"xbs/internal/pkg/snowflake"
 )
 
-type fakeRepo struct{ byID map[int64]*note.Note }
+type fakeRepo struct {
+	byID      map[int64]*note.Note
+	findCalls int
+}
 
 func newFakeRepo() *fakeRepo { return &fakeRepo{byID: map[int64]*note.Note{}} }
 
@@ -27,6 +31,7 @@ func (f *fakeRepo) Create(_ context.Context, n *note.Note) error {
 	return nil
 }
 func (f *fakeRepo) FindByID(_ context.Context, id int64) (*note.Note, error) {
+	f.findCalls++
 	if n, ok := f.byID[id]; ok {
 		return n, nil
 	}
@@ -224,4 +229,22 @@ func TestListByUser(t *testing.T) {
 
 func (f *fakeRepo) ListByAuthorsBefore(_ context.Context, _ []int64, _, _ int64, _ int) ([]*note.Note, error) {
 	return nil, nil
+}
+
+func TestDetailBloomIntercept(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := db.NewRedis(mr.Addr(), "", 0)
+	repo := newFakeRepo()
+	svc := note.NewService(repo, nil, nil, rdb, cache.New(rdb), nil)
+	bf := bloom.New(rdb, "bloom:test:notes", 10000, 0.001)
+	svc.SetBloom(bf)
+
+	// 未写入布隆的 ID 直接拦截返回 ErrNoteNotFound，不打 DB
+	_, err := svc.Detail(context.Background(), 99999999)
+	if !errors.Is(err, errs.ErrNoteNotFound) {
+		t.Fatalf("want ErrNoteNotFound, got %v", err)
+	}
+	if repo.findCalls != 0 {
+		t.Fatalf("expected 0 DB calls, got %d", repo.findCalls)
+	}
 }

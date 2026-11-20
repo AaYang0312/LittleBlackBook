@@ -37,10 +37,20 @@ var (
 		Name: "xbs_feed_fanout_duration_seconds", Help: "单条笔记分发耗时",
 		Buckets: prometheus.ExponentialBuckets(0.001, 2, 14),
 	})
+
+	// CacheHits 缓存命中分层（layer=l1|l2|db|notfound）
+	CacheHits = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "xbs_cache_hits_total", Help: "二级缓存各层命中次数",
+	}, []string{"layer"})
+
+	// BloomIntercepted 布隆过滤器拦截不存在 ID 的次数
+	BloomIntercepted = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "xbs_bloom_intercepted_total", Help: "布隆过滤器拦截次数",
+	})
 )
 
 func init() {
-	prometheus.MustRegister(httpDuration, ConsumeTotal, FanoutWrites, FanoutSkippedBigV, FanoutDuration)
+	prometheus.MustRegister(httpDuration, ConsumeTotal, FanoutWrites, FanoutSkippedBigV, FanoutDuration, CacheHits, BloomIntercepted)
 }
 
 // GinMiddleware 记录路由模板（非原始路径，避免高基数）耗时。

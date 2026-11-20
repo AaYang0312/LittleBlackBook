@@ -9,12 +9,14 @@
 package main
 
 import (
+	"context"
 	"log/slog"
 	"os"
 	"time"
 	"xbs/internal/feed"
 	"xbs/internal/interaction"
 	"xbs/internal/note"
+	"xbs/internal/pkg/bloom"
 	"xbs/internal/pkg/cache"
 	"xbs/internal/pkg/config"
 	"xbs/internal/pkg/db"
@@ -81,6 +83,16 @@ func main() {
 		os.Exit(1)
 	}
 	noteSvc := note.NewService(note.NewRepository(gormDB), st, m, rdb, cache.New(rdb), userSvc)
+	bf := bloom.New(rdb, "bloom:notes", 1_000_000, 0.001)
+	noteSvc.SetBloom(bf)
+	if ids, err := noteSvc.ListAllIDs(context.Background()); err == nil && len(ids) > 0 {
+		t0 := time.Now()
+		if err := bf.AddBatch(context.Background(), ids); err != nil {
+			slog.Warn("warmup bloom failed", "err", err)
+		} else {
+			slog.Info("bloom warmed up", "count", len(ids), "cost", time.Since(t0).String())
+		}
+	}
 	note.RegisterRoutes(r.Group("/api/v1"), note.NewHandler(noteSvc), cfg.JWT.Secret)
 	interactionSvc := interaction.NewService(interaction.NewRepository(gormDB), rdb, m, noteSvc, userSvc)
 	interaction.RegisterRoutes(r.Group("/api/v1"), interaction.NewHandler(interactionSvc), cfg.JWT.Secret)

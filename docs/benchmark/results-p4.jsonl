@@ -1,0 +1,2 @@
+{"scenario":"detail","label":"detail-hot","concurrency":200,"total":243660,"errors":0,"qps":12190.637678318219,"p50_ms":16.092,"p95_ms":21.418,"p99_ms":25.376,"max_ms":95.05,"ts":"2026-11-21T01:58:45+08:00"}
+{"scenario":"notfound","label":"notfound","concurrency":200,"total":1000216,"errors":0,"qps":50005.232417422645,"p50_ms":4.281,"p95_ms":9.145,"p99_ms":11.373,"max_ms":38.147,"ts":"2026-11-21T01:59:05+08:00"}

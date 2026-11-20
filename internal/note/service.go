@@ -9,7 +9,9 @@ import (
 	"log/slog"
 	"path"
 	"time"
+	"xbs/internal/pkg/bloom"
 	"xbs/internal/pkg/cache"
+	"xbs/internal/pkg/metrics"
 	"xbs/internal/pkg/counter"
 	"xbs/internal/pkg/errs"
 	"xbs/internal/pkg/mq"
@@ -31,6 +33,7 @@ type Service interface {
 	AddCountDelta(ctx context.Context, id int64, field string, delta int) error
 	ListAllIDs(ctx context.Context) ([]int64, error)
 	SetCounts(ctx context.Context, id int64, like, collect, comment int64) error
+	SetBloom(bf *bloom.Filter)
 	ListByUser(ctx context.Context, userID, cursor int64, size int) (*Page, error)
 	// ListByAuthorsBefore 关注页回源：多作者笔记，严格早于游标 (beforeSec, beforeID)。
 	ListByAuthorsBefore(ctx context.Context, authorIDs []int64, beforeSec, beforeID int64, size int) ([]*NoteDTO, error)
@@ -48,7 +51,10 @@ type service struct {
 	rdb   *redis.Client
 	c     *cache.Cache
 	users UserLookup
+	bf    *bloom.Filter
 }
+
+func (s *service) SetBloom(bf *bloom.Filter) { s.bf = bf }
 
 func NewService(repo Repository, st storage.Storage, m *mq.MQ, rdb *redis.Client, c *cache.Cache, users UserLookup) Service {
 	return &service{repo: repo, st: st, m: m, rdb: rdb, c: c, users: users}
@@ -64,6 +70,9 @@ func (s *service) Publish(ctx context.Context, userID int64, title, content stri
 	}
 	if err := s.repo.Create(ctx, n); err != nil {
 		return nil, err
+	}
+	if s.bf != nil {
+		_ = s.bf.Add(ctx, n.ID)
 	}
 	if s.m != nil {
 		ev := mq.FanoutEvent{NoteID: n.ID, AuthorID: userID, Ts: time.Now().UnixMilli()}
@@ -139,6 +148,10 @@ func (s *service) ListByAuthorsBefore(ctx context.Context, authorIDs []int64, be
 }
 
 func (s *service) Detail(ctx context.Context, id int64) (*NoteDTO, error) {
+	if s.bf != nil && !s.bf.MightContain(ctx, id) {
+		metrics.BloomIntercepted.Inc()
+		return nil, errs.ErrNoteNotFound
+	}
 	key := fmt.Sprintf("note:cache:%d", id)
 	raw, err := s.c.GetOrLoad(ctx, key, time.Hour, func(ctx context.Context) (string, error) {
 		n, err := s.repo.FindByID(ctx, id)
@@ -216,7 +229,7 @@ func (s *service) Delete(ctx context.Context, id, userID int64) error {
 		return err
 	}
 	// 软删除后失效详情缓存，避免删除后仍能查到
-	_ = s.rdb.Del(ctx, fmt.Sprintf("note:cache:%d", id)).Err()
+	s.c.Invalidate(ctx, fmt.Sprintf("note:cache:%d", id))
 	return nil
 }
 func (s *service) AddCountDelta(ctx context.Context, id int64, field string, delta int) error {
