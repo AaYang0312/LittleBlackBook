@@ -1,0 +1,1 @@
+{"scenario":"hot-rank","label":"hot-rank","concurrency":200,"total":105081,"errors":0,"qps":5247.373058861847,"p50_ms":34.806,"p95_ms":67.381,"p99_ms":87.515,"max_ms":164.458,"ts":"2026-11-21T02:01:39+08:00"}

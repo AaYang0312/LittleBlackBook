@@ -40,6 +40,7 @@ type Service interface {
 	ListReplies(ctx context.Context, noteID, parentID, cursor int64, size int) ([]*CommentDTO, error)
 	//
 	RebuildCounts(ctx context.Context) error
+	SetRankRecorder(r RankRecorder)
 }
 type UserLookup interface {
 	BatchByIDs(ctx context.Context, ids []int64) (map[int64]*user.Author, error)
@@ -52,12 +53,19 @@ type service struct {
 	noteSvc noteCounter
 	users   UserLookup
 	publish func(ctx context.Context, ev mq.LikeEvent) error
+	rank    RankRecorder
 }
 type noteCounter interface {
 	AddCountDelta(ctx context.Context, id int64, field string, delta int) error
 	ListAllIDs(ctx context.Context) ([]int64, error)
 	SetCounts(ctx context.Context, id int64, like, collect, comment int64) error
 }
+
+type RankRecorder interface {
+	RecordScore(ctx context.Context, noteID int64, delta float64)
+}
+
+func (s *service) SetRankRecorder(r RankRecorder) { s.rank = r }
 
 func NewService(repos *Repos, rdb *redis.Client, m *mq.MQ, noteSvc noteCounter, users UserLookup) Service {
 	svc := &service{repos: repos, rdb: rdb, m: m, noteSvc: noteSvc, users: users}
@@ -122,6 +130,13 @@ func (s *service) react(ctx context.Context, kind string, userID, noteID int64, 
 	}
 	if !changed {
 		return nil // 幂等：重复操作直接成功
+	}
+	if s.rank != nil {
+		w := 1.0
+		if kind == counter.KindCollect {
+			w = 5.0
+		}
+		s.rank.RecordScore(ctx, noteID, w*float64(delta))
 	}
 	return s.publish(ctx, mq.LikeEvent{Kind: kind, NoteID: noteID, UserID: userID, Delta: delta})
 }
@@ -238,6 +253,9 @@ func (s *service) CreateComment(ctx context.Context, userID, noteID int64, conte
 	// 更新 redis
 	if s.rdb != nil {
 		_ = s.rdb.Incr(ctx, counter.CountKey(counter.KindComment, noteID)).Err()
+	}
+	if s.rank != nil {
+		s.rank.RecordScore(ctx, noteID, 3.0)
 	}
 	dto := s.toCommentDTO(c)
 	s.enrichComments(ctx, []*CommentDTO{dto})

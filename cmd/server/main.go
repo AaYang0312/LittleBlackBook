@@ -27,6 +27,7 @@ import (
 	"xbs/internal/pkg/response"
 	"xbs/internal/pkg/snowflake"
 	"xbs/internal/pkg/storage"
+	"xbs/internal/rank"
 	"xbs/internal/user"
 
 	_ "xbs/docs/swagger"
@@ -99,6 +100,10 @@ func main() {
 	feedSvc := feed.NewService(rdb, noteSvc, interactionSvc, cfg.Feed.InboxMax,
 		feed.WithBigVThreshold(cfg.Feed.BigVThreshold), feed.WithOutboxMax(cfg.Feed.OutboxMax))
 	feed.RegisterRoutes(r.Group("/api/v1"), feed.NewHandler(feedSvc), cfg.JWT.Secret)
+	rankSvc := rank.NewService(rdb, noteSvc)
+	interactionSvc.SetRankRecorder(rankSvc)
+	rankSvc.StartScheduler(context.Background(), 5*time.Minute)
+	rank.RegisterRoutes(r.Group("/api/v1"), rank.NewHandler(rankSvc), cfg.JWT.Secret)
 	if err := r.Run(cfg.Server.Addr); err != nil {
 		slog.Error("server exit", "err", err)
 	}

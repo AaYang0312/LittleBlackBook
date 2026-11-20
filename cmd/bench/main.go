@@ -356,6 +356,13 @@ func main() {
 			})
 		})
 		results = append(results, s.report(fmt.Sprintf("publish-u%d", *author), time.Since(start)))
+	case "hot-rank":
+		s := &stat{}
+		start := time.Now()
+		run(ctx, func(w int) {
+			timed(s, func() (int, error) { code, _, err := do("GET", "/rank/hot?size=20", "", nil); return code, err })
+		})
+		results = append(results, s.report("hot-rank", time.Since(start)))
 	default:
 		log.Fatalf("unknown scenario %q", *scenario)
 	}
