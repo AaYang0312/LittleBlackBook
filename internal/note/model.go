@@ -32,6 +32,8 @@ type NoteDTO struct {
 	LikeCount    int64        `json:"like_count"`
 	CollectCount int64        `json:"collect_count"`
 	CommentCount int64        `json:"comment_count"`
+	Liked        bool         `json:"liked"`
+	Collected    bool         `json:"collected"`
 	CreatedAt    time.Time    `json:"created_at"`
 	Author       *user.Author `json:"author,omitempty"`
 }

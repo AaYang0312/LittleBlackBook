@@ -270,3 +270,5 @@ func TestFollowingBadCursor(t *testing.T) {
 	}
 	_ = fmt.Sprint
 }
+
+func (f *fakeNotes) FillUserStatus(_ context.Context, _ int64, _ []*note.NoteDTO) {}

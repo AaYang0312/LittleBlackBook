@@ -39,6 +39,7 @@ type FollowerLister = FollowGraph
 type NoteLister interface {
 	BatchByIDs(ctx context.Context, ids []int64) ([]*note.NoteDTO, error)
 	ListByAuthorsBefore(ctx context.Context, authorIDs []int64, beforeSec, beforeID int64, size int) ([]*note.NoteDTO, error)
+	FillUserStatus(ctx context.Context, userID int64, dtos []*note.NoteDTO)
 }
 
 // Page 关注页分页结果。NextCursor 形如 "ts:noteId"，空表示没有更多。
@@ -314,6 +315,7 @@ func (s *service) fallback(ctx context.Context, userID int64, cur cursor, size i
 		p.HasMore = true
 		ns = ns[:size]
 	}
+	s.notes.FillUserStatus(ctx, userID, ns)
 	p.List = ns
 	if p.HasMore && len(ns) > 0 {
 		last := ns[len(ns)-1]

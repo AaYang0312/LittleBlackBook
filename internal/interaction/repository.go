@@ -22,12 +22,14 @@ type LikeRepository interface {
 	InsertIgnore(ctx context.Context, userID, noteID int64) (created bool, err error)
 	Delete(ctx context.Context, userID, noteID int64) (deleted bool, err error)
 	CountByNote(ctx context.Context, noteID int64) (int64, error)
+	UserIDsByNote(ctx context.Context, noteID int64) ([]int64, error)
 }
 
 type CollectRepository interface {
 	InsertIgnore(ctx context.Context, userID, noteID int64) (created bool, err error)
 	Delete(ctx context.Context, userID, noteID int64) (deleted bool, err error)
 	CountByNote(ctx context.Context, noteID int64) (int64, error)
+	UserIDsByNote(ctx context.Context, noteID int64) ([]int64, error)
 }
 
 type CommentRepository interface {
@@ -95,6 +97,11 @@ func (r *gormLikeRepo) CountByNote(ctx context.Context, noteID int64) (int64, er
 	err := r.db.WithContext(ctx).Model(&Like{}).Where("note_id = ?", noteID).Count(&n).Error
 	return n, err
 }
+func (r *gormLikeRepo) UserIDsByNote(ctx context.Context, noteID int64) ([]int64, error) {
+	var ids []int64
+	err := r.db.WithContext(ctx).Model(&Like{}).Where("note_id = ?", noteID).Pluck("user_id", &ids).Error
+	return ids, err
+}
 
 // Collect
 type gormCollectRepo struct{ db *gorm.DB }
@@ -114,6 +121,11 @@ func (r *gormCollectRepo) CountByNote(ctx context.Context, noteID int64) (int64,
 	var n int64
 	err := r.db.WithContext(ctx).Model(&Collect{}).Where("note_id = ?", noteID).Count(&n).Error
 	return n, err
+}
+func (r *gormCollectRepo) UserIDsByNote(ctx context.Context, noteID int64) ([]int64, error) {
+	var ids []int64
+	err := r.db.WithContext(ctx).Model(&Collect{}).Where("note_id = ?", noteID).Pluck("user_id", &ids).Error
+	return ids, err
 }
 
 // Comment

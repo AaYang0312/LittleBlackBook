@@ -465,3 +465,36 @@ func (f *fakeFollowRepo) CountFollowersBatch(ctx context.Context, ids []int64) (
 	}
 	return out, nil
 }
+
+func (f *fakeLikeRepo) UserIDsByNote(_ context.Context, b int64) ([]int64, error) {
+	var out []int64
+	for k := range f.pairs {
+		if k[1] == b {
+			out = append(out, k[0])
+		}
+	}
+	return out, nil
+}
+func (f *fakeCollectRepo) UserIDsByNote(ctx context.Context, b int64) ([]int64, error) {
+	return f.inner.UserIDsByNote(ctx, b)
+}
+
+func TestRebuildCountsIncludesBitmap(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := db.NewRedis(mr.Addr(), "", 0)
+	likes := newFakeLikeRepo()
+	likes.pairs[[2]int64{10, 100}] = true
+	likes.pairs[[2]int64{25, 100}] = true
+	comments := &fakeCommentRepo{}
+	nc := &fakeNoteCounterWithIDs{ids: []int64{100}}
+	svc := NewServiceForTest(&Repos{Like: likes, Comment: comments, Collect: newFakeLikeRepoAdapter()}, rdb, nil, nc, nil)
+	if err := svc.RebuildCounts(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	b10, _ := rdb.GetBit(context.Background(), "note:like:bm:100", 10).Result()
+	b25, _ := rdb.GetBit(context.Background(), "note:like:bm:100", 25).Result()
+	b99, _ := rdb.GetBit(context.Background(), "note:like:bm:100", 99).Result()
+	if b10 != 1 || b25 != 1 || b99 != 0 {
+		t.Fatalf("bitmap rebuild failed: 10=%d 25=%d 99=%d", b10, b25, b99)
+	}
+}

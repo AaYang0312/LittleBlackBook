@@ -50,6 +50,7 @@ func (h *Handler) Detail(c *gin.Context) {
 		response.Fail(c, err)
 		return
 	}
+	h.svc.FillUserStatus(c.Request.Context(), middleware.CurrentUserID(c), []*NoteDTO{dto})
 	response.OK(c, dto)
 }
 
@@ -61,6 +62,7 @@ func (h *Handler) Latest(c *gin.Context) {
 		response.Fail(c, err)
 		return
 	}
+	h.svc.FillUserStatus(c.Request.Context(), middleware.CurrentUserID(c), p.List)
 	response.OK(c, p)
 }
 
@@ -82,6 +84,7 @@ func (h *Handler) ListByUser(c *gin.Context) {
 		response.Fail(c, err)
 		return
 	}
+	h.svc.FillUserStatus(c.Request.Context(), middleware.CurrentUserID(c), p.List)
 	response.OK(c, p)
 }
 

@@ -113,23 +113,14 @@ func (s *service) Uncollect(ctx context.Context, userID, noteID int64) error {
 	return s.react(ctx, counter.KindCollect, userID, noteID, -1)
 }
 
-// react：SADD/SREM 判重（第一层幂等）→ INCR/DECR 实时计数 → 发 MQ 异步落库。
+// react：Lua 原子执行 SETBIT 判重（第一层幂等）+ INCRBY 实时计数 → 发 MQ 异步落库。
 func (s *service) react(ctx context.Context, kind string, userID, noteID int64, delta int) error {
-	var changed int64
-	var err error
-	if delta > 0 {
-		changed, err = s.rdb.SAdd(ctx, counter.UsersKey(kind, noteID), userID).Result()
-	} else {
-		changed, err = s.rdb.SRem(ctx, counter.UsersKey(kind, noteID), userID).Result()
-	}
+	changed, err := counter.ToggleBitmap(ctx, s.rdb, kind, userID, noteID, delta)
 	if err != nil {
 		return err
 	}
-	if changed == 0 {
+	if !changed {
 		return nil // 幂等：重复操作直接成功
-	}
-	if err := s.rdb.IncrBy(ctx, counter.CountKey(kind, noteID), int64(delta)).Err(); err != nil {
-		return err
 	}
 	return s.publish(ctx, mq.LikeEvent{Kind: kind, NoteID: noteID, UserID: userID, Delta: delta})
 }
@@ -291,14 +282,13 @@ func (s *service) ListReplies(ctx context.Context, noteID, parentID, cursor int6
 	return out, nil
 }
 
-// RebuildCounts: 关系表是唯一事实来源-Redis 丢失后从表中重建
+// RebuildCounts: 关系表是唯一事实来源-Redis 丢失后从表中重建计数与 Bitmap
 func (s *service) RebuildCounts(ctx context.Context) error {
 	noteids, err := s.noteSvc.ListAllIDs(ctx)
 	if err != nil {
 		return err
 	}
 	for _, noteid := range noteids {
-		// 从关系库中拿真实数据
 		like, err := s.repos.Like.CountByNote(ctx, noteid)
 		if err != nil {
 			return err
@@ -311,7 +301,6 @@ func (s *service) RebuildCounts(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		// 写 Redis
 		if err := s.rdb.Set(ctx, counter.CountKey(counter.KindLike, noteid), like, 0).Err(); err != nil {
 			return err
 		}
@@ -321,7 +310,13 @@ func (s *service) RebuildCounts(ctx context.Context) error {
 		if err := s.rdb.Set(ctx, counter.CountKey(counter.KindComment, noteid), comment, 0).Err(); err != nil {
 			return err
 		}
-		//
+		// 同步重建点赞/收藏 Bitmap
+		if err := s.rebuildBitmap(ctx, counter.KindLike, noteid, s.repos.Like.UserIDsByNote); err != nil {
+			return err
+		}
+		if err := s.rebuildBitmap(ctx, counter.KindCollect, noteid, s.repos.Collect.UserIDsByNote); err != nil {
+			return err
+		}
 		if err := s.noteSvc.SetCounts(ctx, noteid, like, collect, comment); err != nil {
 			return err
 		}
@@ -329,6 +324,22 @@ func (s *service) RebuildCounts(ctx context.Context) error {
 	return nil
 }
 
+func (s *service) rebuildBitmap(ctx context.Context, kind string, noteID int64, fetch func(context.Context, int64) ([]int64, error)) error {
+	uids, err := fetch(ctx, noteID)
+	if err != nil {
+		return err
+	}
+	key := counter.BitmapKey(kind, noteID)
+	pipe := s.rdb.Pipeline()
+	pipe.Del(ctx, key)
+	for _, uid := range uids {
+		if uid >= 0 {
+			pipe.SetBit(ctx, key, uid, 1)
+		}
+	}
+	_, err = pipe.Exec(ctx)
+	return err
+}
 const (
 	followerCountTTL = 10 * time.Minute
 	bigVListTTL      = 5 * time.Minute

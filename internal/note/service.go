@@ -34,6 +34,7 @@ type Service interface {
 	ListByUser(ctx context.Context, userID, cursor int64, size int) (*Page, error)
 	// ListByAuthorsBefore 关注页回源：多作者笔记，严格早于游标 (beforeSec, beforeID)。
 	ListByAuthorsBefore(ctx context.Context, authorIDs []int64, beforeSec, beforeID int64, size int) ([]*NoteDTO, error)
+	FillUserStatus(ctx context.Context, userID int64, dtos []*NoteDTO)
 }
 
 type UserLookup interface {
@@ -278,3 +279,24 @@ func (s *service) ListByUser(ctx context.Context, userID, cursor int64, size int
 }
 
 
+
+// FillUserStatus 使用 Redis Bitmap pipeline 批量填充当前用户的点赞/收藏状态。
+func (s *service) FillUserStatus(ctx context.Context, userID int64, dtos []*NoteDTO) {
+	if s.rdb == nil || userID <= 0 || len(dtos) == 0 {
+		return
+	}
+	ids := make([]int64, len(dtos))
+	for i, d := range dtos {
+		ids[i] = d.ID
+	}
+	liked, err1 := counter.BatchHasFlag(ctx, s.rdb, counter.KindLike, userID, ids)
+	collected, err2 := counter.BatchHasFlag(ctx, s.rdb, counter.KindCollect, userID, ids)
+	for _, d := range dtos {
+		if err1 == nil {
+			d.Liked = liked[d.ID]
+		}
+		if err2 == nil {
+			d.Collected = collected[d.ID]
+		}
+	}
+}
