@@ -4,8 +4,7 @@ bin/
 /docs/*
 !/docs/swagger/
 .idea/
-go.mod
-go.sum
 /.pi
 # worktrees (superpowers isolated workspaces)
 .worktrees/
+!/docs/benchmark/
