@@ -12,6 +12,8 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+const fanoutBatch = 500
+
 func InboxKey(userID int64) string { return fmt.Sprintf("feed:inbox:%d", userID) }
 
 type FollowerLister interface {
@@ -49,21 +51,23 @@ func (s *service) HandleFanout(ctx context.Context, ev mq.FanoutEvent) error {
 	if err != nil {
 		return err
 	}
-	for _, fanID := range fans {
-		key := InboxKey(fanID)
-		if err := s.rdb.ZAdd(ctx, key, redis.Z{
-			Score:  float64(ev.Ts),
-			Member: ev.NoteID,
-		}).Err(); err != nil {
+	// 每批 fanoutBatch 个粉丝合并成一次 pipeline（每个粉丝 ZADD + 修剪两条命令，一次 RTT）
+	for start := 0; start < len(fans); start += fanoutBatch {
+		end := min(start+fanoutBatch, len(fans))
+		pipe := s.rdb.Pipeline()
+		for _, fanID := range fans[start:end] {
+			key := InboxKey(fanID)
+			pipe.ZAdd(ctx, key, redis.Z{Score: float64(ev.Ts), Member: ev.NoteID})
+			pipe.ZRemRangeByRank(ctx, key, 0, -(s.inboxMax + 1))
+		}
+		if _, err := pipe.Exec(ctx); err != nil {
 			return err
 		}
-		metrics.FanoutWrites.Inc() // 每个粉丝 inbox 成功写入一次
-		if err := s.rdb.ZRemRangeByRank(ctx, key, 0, -(s.inboxMax + 1)).Err(); err != nil {
-			return err
-		}
+		metrics.FanoutWrites.Add(float64(end - start))
 	}
 	return nil
 }
+
 func (s *service) Inbox(ctx context.Context, userID int64, offset, size int) ([]*note.NoteDTO, error) {
 	if size <= 0 || size > 50 {
 		size = 20
@@ -98,4 +102,6 @@ func (s *service) Inbox(ctx context.Context, userID int64, offset, size int) ([]
 	}
 	return out, nil
 }
+
+
 
