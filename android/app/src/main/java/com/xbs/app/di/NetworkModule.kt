@@ -1,13 +1,12 @@
 package com.xbs.app.di
 
-import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import com.xbs.app.BuildConfig
-import com.xbs.app.data.api.AuthEventBus
 import com.xbs.app.data.api.AuthInterceptor
 import com.xbs.app.data.api.ErrorEnvelopeInterceptor
 import com.xbs.app.data.api.FeedApi
 import com.xbs.app.data.api.InteractionApi
 import com.xbs.app.data.api.NoteApi
+import com.xbs.app.data.api.RankApi
 import com.xbs.app.data.api.UnauthorizedInterceptor
 import com.xbs.app.data.api.UserApi
 import com.xbs.app.data.local.DataStoreTokenStore
@@ -15,6 +14,7 @@ import com.xbs.app.data.local.TokenStore
 import com.xbs.app.data.repository.FeedRepository
 import com.xbs.app.data.repository.InteractionRepository
 import com.xbs.app.data.repository.NoteRepository
+import com.xbs.app.data.repository.RankRepository
 import com.xbs.app.data.repository.UserRepository
 import dagger.Binds
 import dagger.Module
@@ -26,6 +26,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import javax.inject.Singleton
 
 @Module
@@ -42,7 +43,10 @@ object NetworkModule {
 
     @Provides
     @Singleton
-    fun provideJson(): Json = Json { ignoreUnknownKeys = true }
+    fun provideJson(): Json = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+    }
 
     @Provides
     @Singleton
@@ -68,6 +72,7 @@ object NetworkModule {
     @Provides @Singleton fun provideNoteApi(r: Retrofit): NoteApi = r.create(NoteApi::class.java)
     @Provides @Singleton fun provideFeedApi(r: Retrofit): FeedApi = r.create(FeedApi::class.java)
     @Provides @Singleton fun provideInteractionApi(r: Retrofit): InteractionApi = r.create(InteractionApi::class.java)
+    @Provides @Singleton fun provideRankApi(r: Retrofit): RankApi = r.create(RankApi::class.java)
 }
 
 @Module
@@ -83,4 +88,6 @@ object RepositoryModule {
 
     @Provides @Singleton fun provideInteractionRepository(api: InteractionApi): InteractionRepository =
         InteractionRepository(api)
+
+    @Provides @Singleton fun provideRankRepository(api: RankApi): RankRepository = RankRepository(api)
 }

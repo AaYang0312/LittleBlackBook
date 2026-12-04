@@ -28,7 +28,17 @@ class InteractionRepository @Inject constructor(
         api.listComments(noteId, cursor, size).dataOrThrow()
     }
 
-    suspend fun createComment(noteId: Long, content: String): Result<CommentDto> = runCatching {
-        api.createComment(noteId, CommentReq(content)).dataOrThrow()
+    suspend fun listReplies(noteId: Long, commentId: Long, cursor: Long?, size: Int = 20): Result<List<CommentDto>> =
+        runCatching {
+            api.listReplies(noteId, commentId, cursor, size).dataOrThrow()
+        }
+
+    suspend fun createComment(
+        noteId: Long,
+        content: String,
+        parentId: Long = 0,
+        replyTo: Long = 0,
+    ): Result<CommentDto> = runCatching {
+        api.createComment(noteId, CommentReq(content = content, parentId = parentId, replyTo = replyTo)).dataOrThrow()
     }
 }

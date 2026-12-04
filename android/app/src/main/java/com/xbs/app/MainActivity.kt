@@ -1,8 +1,11 @@
 package com.xbs.app
 
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
 import androidx.navigation.compose.rememberNavController
 import com.xbs.app.data.api.AuthEventBus
@@ -21,8 +24,12 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var authEventBus: AuthEventBus
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+        )
         super.onCreate(savedInstanceState)
-        // demo 级启动路由判断：有 token 直接进发现页
+        // 启动路由判断：有 token 直接进发现页
         val start = runBlocking {
             if (tokenStore.token().isNullOrBlank()) Routes.LOGIN else Routes.DISCOVER
         }

@@ -18,6 +18,13 @@ interface NoteApi {
     @GET("notes/latest")
     suspend fun latest(@Query("cursor") cursor: Long? = null, @Query("size") size: Int = 20): ApiResponse<NotePage>
 
+    @GET("users/{id}/notes")
+    suspend fun userNotes(
+        @Path("id") userId: Long,
+        @Query("cursor") cursor: Long? = null,
+        @Query("size") size: Int = 20,
+    ): ApiResponse<NotePage>
+
     @GET("notes/{id}")
     suspend fun detail(@Path("id") id: Long): ApiResponse<NoteDto>
 

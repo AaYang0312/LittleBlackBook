@@ -2,7 +2,6 @@ package com.xbs.app.data.repository
 
 import com.xbs.app.data.api.ErrorEnvelopeInterceptor
 import com.xbs.app.data.api.UserApi
-import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
@@ -15,6 +14,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
 
 class UserRepositoryTest {
     private val server = MockWebServer()
@@ -25,7 +25,10 @@ class UserRepositoryTest {
     @Before
     fun setUp() {
         server.start()
-        val json = Json { ignoreUnknownKeys = true }
+        val json = Json {
+            ignoreUnknownKeys = true
+            coerceInputValues = true
+        }
         api = Retrofit.Builder()
             .baseUrl(server.url("/"))
             .client(OkHttpClient.Builder().addInterceptor(ErrorEnvelopeInterceptor()).build())
@@ -56,5 +59,34 @@ class UserRepositoryTest {
         assertTrue(result.isFailure)
         assertEquals("wrong password", result.exceptionOrNull()?.message)
         assertEquals(null, tokenStore.token())
+    }
+
+    @Test
+    fun `updateProfile sends PUT users me`() = runTest {
+        server.enqueue(MockResponse().setBody("""{"code":0,"message":"success","data":{"id":1,"username":"alice","nickname":"新昵称","bio":"新简介"}}"""))
+        val u = repo.updateProfile(nickname = "新昵称", bio = "新简介").getOrThrow()
+        assertEquals("新昵称", u.nickname)
+        assertEquals("新简介", u.bio)
+        val req = server.takeRequest()
+        assertEquals("PUT", req.method)
+        assertEquals("/users/me", req.path)
+    }
+
+    @Test
+    fun `uploadAndSaveAvatar uploads multipart then calls PUT users me`() = runTest {
+        server.enqueue(MockResponse().setBody("""{"code":0,"message":"success","data":{"url":"http://minio/avatar.jpg"}}"""))
+        server.enqueue(MockResponse().setBody("""{"code":0,"message":"success","data":{"id":1,"username":"alice","avatar_url":"http://minio/avatar.jpg"}}"""))
+
+        val u = repo.uploadAndSaveAvatar(byteArrayOf(1, 2, 3), "avatar.jpg").getOrThrow()
+        assertEquals("http://minio/avatar.jpg", u.avatarUrl)
+
+        val r1 = server.takeRequest()
+        assertEquals("POST", r1.method)
+        assertEquals("/users/me/avatar", r1.path)
+
+        val r2 = server.takeRequest()
+        assertEquals("PUT", r2.method)
+        assertEquals("/users/me", r2.path)
+        assertTrue(r2.body.readUtf8().contains("http://minio/avatar.jpg"))
     }
 }

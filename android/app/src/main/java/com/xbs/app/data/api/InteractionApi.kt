@@ -26,4 +26,12 @@ interface InteractionApi {
         @Query("cursor") cursor: Long? = null,
         @Query("size") size: Int = 20,
     ): ApiResponse<List<CommentDto>>
+
+    @GET("notes/{id}/comments/{cid}/replies")
+    suspend fun listReplies(
+        @Path("id") noteId: Long,
+        @Path("cid") commentId: Long,
+        @Query("cursor") cursor: Long? = null,
+        @Query("size") size: Int = 20,
+    ): ApiResponse<List<CommentDto>>
 }
