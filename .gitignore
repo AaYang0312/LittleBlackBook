@@ -8,3 +8,4 @@ bin/
 # worktrees (superpowers isolated workspaces)
 .worktrees/
 !/docs/benchmark/
+!/docs/assets/
