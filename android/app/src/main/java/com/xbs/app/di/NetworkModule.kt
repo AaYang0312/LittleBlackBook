@@ -55,8 +55,8 @@ object NetworkModule {
         unauthorizedInterceptor: UnauthorizedInterceptor,
     ): OkHttpClient = OkHttpClient.Builder()
         .addInterceptor(authInterceptor)
-        .addInterceptor(unauthorizedInterceptor)
         .addInterceptor(ErrorEnvelopeInterceptor())
+        .addInterceptor(unauthorizedInterceptor)
         .addInterceptor(HttpLoggingInterceptor().apply { level = HttpLoggingInterceptor.Level.BASIC })
         .build()
 
